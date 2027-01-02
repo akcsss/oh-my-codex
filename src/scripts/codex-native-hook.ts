@@ -22798,17 +22798,6 @@ function exactRalplanSendInputTransportEnvelope(
   return { sessionId: sessionBinding.canonicalSessionId, toolUseId };
 }
 
-function readRalplanSendInputTransportStatus(payload: CodexHookPayload): "accepted" | "failed" | "unknown" {
-  try {
-    const response = payload.tool_response;
-    if (!response || typeof response !== "object" || Array.isArray(response)) return "unknown";
-    const success = (response as Record<string, unknown>).success;
-    return success === true ? "accepted" : success === false ? "failed" : "unknown";
-  } catch {
-    return "unknown";
-  }
-}
-
 async function recordRalplanSendInputTransportObservation(
   cwd: string,
   payload: CodexHookPayload,
@@ -22816,14 +22805,13 @@ async function recordRalplanSendInputTransportObservation(
 ): Promise<void> {
   const envelope = exactRalplanSendInputTransportEnvelope(payload, sessionBinding);
   if (!envelope) return;
-  const transportStatus = readRalplanSendInputTransportStatus(payload);
   await appendToLog(cwd, {
     event: "ralplan_send_input_transport",
     tool_name: "multi_agent_v1.send_input",
     session_id: envelope.sessionId,
     tool_use_id: envelope.toolUseId,
     phase: "post",
-    transport_status: transportStatus,
+    transport_status: "unknown",
     non_authoritative: true,
   });
 }
@@ -24545,7 +24533,15 @@ export async function dispatchCodexNativeHook(
     if (allowImplicitSessionSideEffects) {
       if (isSendInputPostTool) {
         if (sendInputSessionBinding?.valid) {
-          await recordRalplanSendInputTransportObservation(cwd, payload, sendInputSessionBinding).catch(() => {});
+          const activeState = await readActiveRalplanStateForPreToolUse(
+            policyCwd,
+            stateDir,
+            sendInputSessionBinding.canonicalSessionId,
+            threadId,
+          ).catch(() => null);
+          if (activeState) {
+            await recordRalplanSendInputTransportObservation(cwd, payload, sendInputSessionBinding).catch(() => {});
+          }
         }
       }
       await recordNativeSubagentCapacityBlocker(cwd, stateDir, postToolUsePayload).catch(() => {});

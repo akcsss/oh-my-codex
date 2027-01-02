@@ -86,16 +86,17 @@ of assignment, reviewer response, review completion, or verdict.
 
 V2 `followup_task` and V1 `resume_agent` remain valid review continuation
 evidence. `send_input` payloads are opaque and are never inspected. A standalone
-`PostToolUse` transport record may be appended to the existing log only when the
-outer envelope has the exact canonical `tool_name`
-(`multi_agent_v1.send_input`), a valid canonical `session_id`, and a nonempty
-`tool_use_id`. The record contains those identity fields, the phase, and
-`transport_status`, derived only from boolean `tool_response.success` (`true` =
-accepted, `false` = failed); missing, nonboolean, or unreadable values are
-`unknown`. The raw response and body are not recorded. This observation is not
-correlated with a `PreToolUse` event and does not prove child delivery,
-assignment, reviewer response, review completion, or verdict. The hook only
-appends the event and never scans general JSONL logs. A spawn that fails before child
+`PostToolUse` observation may be appended to the existing log only when the
+outer envelope proves the exact canonical `tool_name`
+(`multi_agent_v1.send_input`), a canonical `session_id`, and a nonempty
+`tool_use_id`, and the existing session/thread state resolves to an active
+standalone Ralplan or Autopilot Ralplan phase. The body-free record is
+non-authoritative and carries this identity tuple, the phase, and
+`transport_status: unknown`. Without a proven
+exact matching `PreToolUse` tuple, status stays unknown and no response field is
+read. The observation does not prove child delivery, assignment, reviewer
+response, review completion, or verdict. The hook appends the event without
+scanning general JSONL logs or storing new state. A spawn that fails before child
 correlation removes its pending decision and restores any consumed reason; a
 spawn denied before execution consumes neither. A failed continuation is marked
 `continuation_failed` and does not count as corrective review evidence. When the active run has no

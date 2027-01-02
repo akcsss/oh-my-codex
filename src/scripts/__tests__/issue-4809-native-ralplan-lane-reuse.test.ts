@@ -667,7 +667,7 @@ describe('#4809 native Ralplan Architect lane dispatch', () => {
     assertNoPrivatePromptText(serialized, ['PRIVATE_NON_RALPLAN_PROMPT']);
   });
 
-  it('records standalone send_input transport metadata only for an exact PostToolUse envelope', async () => {
+  it('keeps standalone send_input transport status unknown without a proven Pre/Post pair', async () => {
     await setupRalplanFixture({ autopilot: false });
     const transcript = await writeAgentTranscript(cwd, ARCHITECT_A, 'architect-send-input.jsonl', 'architect');
     await dispatchCodexNativeHook({
@@ -739,11 +739,11 @@ describe('#4809 native Ralplan Architect lane dispatch', () => {
 
     await dispatchInput({ hookEventName: 'PreToolUse', toolUseId: 'pre-is-not-a-transport-record', topLevelBodyGetters: true });
     await dispatchInput({
-      toolUseId: 'send-input-accepted-id', response: responseWithSuccess(true), hasResponse: true,
+      toolUseId: 'send-input-true-success-id', response: responseWithSuccess(true), hasResponse: true,
       topLevelBodyGetters: true,
     });
     await dispatchInput({
-      toolUseId: 'send-input-failed-id', response: responseWithSuccess(false), hasResponse: true,
+      toolUseId: 'send-input-false-success-id', response: responseWithSuccess(false), hasResponse: true,
       nestedBody: true,
     });
     await dispatchInput({ toolUseId: 'send-input-untrusted-status-id', response: responseWithSuccess('true'), hasResponse: true });
@@ -759,7 +759,7 @@ describe('#4809 native Ralplan Architect lane dispatch', () => {
     assert.deepEqual(after, before, 'transport telemetry cannot establish assignment or review state');
     assert.equal(outerBodyReads, 0);
     assert.equal(nestedBodyReads, 0);
-    assert.equal(successReads, 4, 'read success only for exact canonical tool/session/nonempty-id envelopes');
+    assert.equal(successReads, 0, 'standalone PostToolUse records never read tool_response.success without a proven pair');
     const logs = await readHookLogs(cwd);
     const transportEvents = logs.filter((entry) => entry.event === 'ralplan_send_input_transport');
     assert.deepEqual(transportEvents.map((entry) => ({
@@ -772,11 +772,11 @@ describe('#4809 native Ralplan Architect lane dispatch', () => {
     })), [
       {
         tool_name: 'multi_agent_v1.send_input', session_id: CANONICAL_SESSION,
-        tool_use_id: 'send-input-accepted-id', phase: 'post', transport_status: 'accepted', non_authoritative: true,
+        tool_use_id: 'send-input-true-success-id', phase: 'post', transport_status: 'unknown', non_authoritative: true,
       },
       {
         tool_name: 'multi_agent_v1.send_input', session_id: CANONICAL_SESSION,
-        tool_use_id: 'send-input-failed-id', phase: 'post', transport_status: 'failed', non_authoritative: true,
+        tool_use_id: 'send-input-false-success-id', phase: 'post', transport_status: 'unknown', non_authoritative: true,
       },
       {
         tool_name: 'multi_agent_v1.send_input', session_id: CANONICAL_SESSION,
@@ -793,6 +793,25 @@ describe('#4809 native Ralplan Architect lane dispatch', () => {
     ]);
     assert.equal(logs.some((entry) => entry.event === 'ralplan_dispatch_decision'
       && entry.tool_name === 'multi_agent_v1.send_input'), false);
+  });
+
+  it('does not record send_input transport outside an active Ralplan context', async () => {
+    await writeSessionStart(cwd, CANONICAL_SESSION, {
+      nativeSessionId: NATIVE_ROOT,
+      pid: process.pid,
+    });
+    const result = await dispatchCodexNativeHook({
+      hook_event_name: 'PostToolUse',
+      cwd,
+      session_id: NATIVE_ROOT,
+      thread_id: NATIVE_ROOT,
+      tool_name: 'multi_agent_v1.send_input',
+      tool_use_id: 'send-input-outside-ralplan',
+    }, { cwd });
+
+    assert.equal(result.outputJson, null);
+    const logs = await readHookLogs(cwd);
+    assert.equal(logs.some((entry) => entry.event === 'ralplan_send_input_transport'), false);
   });
 
   it('resolves a flattened V1 resume_agent target from its documented id field', async () => {

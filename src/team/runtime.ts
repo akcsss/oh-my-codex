@@ -12,6 +12,7 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   sanitizeTeamName,
   isTmuxAvailable,
+  hasLiveTeamPane,
   hasCurrentTmuxClientContext,
   createTeamSession,
   CreateTeamSessionPartialError,
@@ -172,7 +173,6 @@ import {
 import { resolveCanonicalTeamStateRoot } from './state-root.js';
 import { buildInternalTeamName, resolveTeamIdentityScope, resolveTeamNameForCurrentContext } from './team-identity.js';
 import { inferPhaseTargetFromTaskCounts, reconcilePhaseStateForMonitor } from './phase-controller.js';
-import { getTeamTmuxSessions } from '../notifications/tmux.js';
 import { hasStructuredVerificationEvidence } from '../verification/verifier.js';
 import { buildRebalanceDecisions } from './rebalance-policy.js';
 import { getStatePath } from '../mcp/state-paths.js';
@@ -6359,11 +6359,8 @@ export async function resumeTeam(teamName: string, cwd: string): Promise<TeamRun
       ).catch(() => {});
       return null;
     }
-  } else {
-    // Check if tmux session still exists
-    const baseSession = config.tmux_session.split(':')[0];
-    const teamSessions = getTeamTmuxSessions(sanitized);
-    if (!teamSessions.includes(baseSession)) return null;
+  } else if (config.name !== sanitized || !hasLiveTeamPane(config)) {
+    return null;
   }
 
   return {

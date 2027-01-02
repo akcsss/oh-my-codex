@@ -2,6 +2,32 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.37.1] - 2027-01-02
+
+Patch release with a team resume fix since v0.37.0.
+
+### Fixed
+
+- **`omx team resume` finds a live team in any tmux session:** resume previously only looked at tmux sessions named after the team (`omx-team-...`), so a live team started inside a session with the user's own name, such as `workbench`, was reported as not resumable. Resume now matches the saved tmux session and window target exactly, so the session name no longer matters. One live leader or worker pane that is recorded for the team and carries the team's pane owner tag is enough, so a team can be resumed after its leader pane was closed while a worker is still running. Grouped tmux sessions and linked windows do not get in the way (#5149, fixes #5148, reported by @Check4068, fixed by @Anarki247).
+
+### Compatibility
+
+- An open tmux session alone is no longer enough to resume an interactive team. If no recorded pane of the team is alive, or the saved state has no pane or no pane owner tag, resume finds no team, even when the session name matches.
+- Session and window matching is exact: saved targets that are prefixes or patterns of a live session or window do not match. If the saved state records the tmux session ID or session creation time, it must match too, and a recorded pane's saved PID, when present, must match.
+- Grouped tmux sessions and linked windows keep working: each session's view of a shared window is eligible independently against the saved session and window target.
+- Prompt-mode teams are not affected by this change.
+
+### Tests and chores
+
+- Synced `dev` with v0.37.0 and bumped the base version to 0.37.1 (#5146).
+- Added regression tests for resuming a team in a shared window regardless of session name, rejecting a replaced session or leader even with a matching team name, surviving owned workers after the leader closes, grouped sessions, and linked windows (#5149).
+
+### Contributors
+
+Thanks to @Check4068 for reporting #5148, and to @Anarki247 for #5149.
+
+**Full Changelog**: https://github.com/Yeachan-Heo/oh-my-codex/compare/v0.37.0...v0.37.1
+
 ## [0.37.0] - 2027-01-02
 
 Minor release with an optional Codex CLI update in `omx update` and a LongMemory MCP setup guide since v0.36.3.

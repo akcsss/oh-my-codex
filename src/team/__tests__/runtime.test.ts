@@ -67,6 +67,7 @@ import {
 } from '../model-contract.js';
 import { readTeamEvents } from '../state/events.js';
 import { sanitizeTeamName } from '../tmux-session.js';
+import { isRealTmuxAvailable, withTempTmuxSession } from './tmux-test-fixture.js';
 import { buildVisibleCapturePaneArgv } from '../../scripts/tmux-hook-engine.js';
 import { buildInternalTeamName, resolveTeamIdentityScope } from '../team-identity.js';
 import { writePersistedApprovedTeamExecutionBinding } from '../approved-execution.js';
@@ -13107,6 +13108,97 @@ esac
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }
+  });
+
+  it('resumeTeam finds the exact live shared window regardless of the session name', async (t) => {
+    if (!isRealTmuxAvailable()) return t.skip('tmux is not available');
+    await withTempTmuxSession(async ({ sessionName, windowTarget, leaderPaneId, run }) => {
+      const cwd = await mkdtemp(join(tmpdir(), 'omx-runtime-resume-'));
+      t.after(() => rm(cwd, { recursive: true, force: true }));
+      const config = await initTeamState('alpha', 'resume test', 'executor', 1, cwd);
+      const resume = async (target: string) => {
+        config.tmux_session = target;
+        await saveTeamConfig(config, cwd);
+        return resumeTeam('alpha', cwd);
+      };
+
+      config.leader_pane_id = leaderPaneId;
+      config.leader_pane_pid = Number(run(['display-message', '-p', '-t', leaderPaneId, '#{pane_pid}']));
+      run(['set-option', '-p', '-t', leaderPaneId, '@omx_team_pane_owner_id', config.tmux_pane_owner_id!]);
+      assert.equal((await resume(windowTarget))?.sessionName, windowTarget);
+      assert.equal(await resume(`${sessionName.slice(0, -1)}:0`), null);
+      assert.equal(await resume('omx-test-*:0'), null);
+      run(['rename-session', '-t', sessionName, 'omx-team-alpha']);
+      assert.equal(await resume(windowTarget), null);
+      assert.equal((await resume('omx-team-alpha:0'))?.sessionName, 'omx-team-alpha:0');
+      assert.equal(await resume('omx-team-alpha:9'), null);
+      assert.equal((await resume('omx-team-alpha'))?.sessionName, 'omx-team-alpha');
+      run(['rename-session', '-t', 'omx-team-alpha', 'omx-team-other']);
+      run(['new-session', '-d', '-s', 'linked', '-t', 'omx-team-other']);
+      assert.equal((await resume('omx-team-other:0'))?.sessionName, 'omx-team-other:0');
+      assert.equal((await resume('linked:0'))?.sessionName, 'linked:0');
+    });
+  });
+
+  it('resumeTeam rejects a replaced shared session or leader even with a matching team name', async (t) => {
+    if (!isRealTmuxAvailable()) return t.skip('tmux is not available');
+    await withTempTmuxSession(async ({ sessionName, leaderPaneId, run }) => {
+      const cwd = await mkdtemp(join(tmpdir(), 'omx-runtime-resume-'));
+      t.after(() => rm(cwd, { recursive: true, force: true }));
+      const config = await initTeamState('alpha', 'resume test', 'executor', 1, cwd);
+      run(['rename-session', '-t', sessionName, 'omx-team-alpha']);
+      run(['set-option', '-p', '-t', leaderPaneId, '@omx_team_pane_owner_id', config.tmux_pane_owner_id!]);
+      const [id, created, pid] = run([
+        'display-message', '-p', '-t', leaderPaneId, '#{session_id} #{session_created} #{pane_pid}',
+      ]).split(' ');
+      const bound = {
+        tmux_session: 'omx-team-alpha:0', tmux_session_id: id, tmux_session_created: created,
+        leader_pane_id: leaderPaneId, leader_pane_pid: Number(pid),
+        tmux_pane_owner_id: config.tmux_pane_owner_id,
+      };
+      await saveTeamConfig(Object.assign(config, bound), cwd);
+      assert.ok(await resumeTeam('alpha', cwd));
+      run(['new-window', '-d', '-t', 'omx-team-alpha:1', 'sleep 30']);
+      for (const stale of [
+        { tmux_session: 'omx-team-alpha:1' },
+        { leader_pane_id: null, leader_pane_pid: null },
+        { tmux_session_id: '$99' }, { tmux_session_created: '1' },
+        { leader_pane_id: '%99' }, { leader_pane_pid: Number(pid) + 1 },
+        { tmux_pane_owner_id: 'team:other' },
+      ]) {
+        await saveTeamConfig(Object.assign(config, bound, stale), cwd);
+        assert.equal(await resumeTeam('alpha', cwd), null, JSON.stringify(stale));
+      }
+
+      run(['rename-session', '-t', 'omx-team-alpha', 'workbench']);
+      await saveTeamConfig(Object.assign(config, bound, { tmux_session: 'workbench:0' }), cwd);
+      assert.equal((await resumeTeam('alpha', cwd))?.sessionName, 'workbench:0');
+      run(['set-option', '-pu', '-t', leaderPaneId, '@omx_team_pane_owner_id']);
+      assert.equal(await resumeTeam('alpha', cwd), null);
+    });
+  });
+
+  it('resumeTeam accepts a surviving owned worker after the leader closes', async (t) => {
+    if (!isRealTmuxAvailable()) return t.skip('tmux is not available');
+    await withTempTmuxSession(async ({ windowTarget, leaderPaneId, run }) => {
+      const cwd = await mkdtemp(join(tmpdir(), 'omx-runtime-resume-'));
+      t.after(() => rm(cwd, { recursive: true, force: true }));
+      const config = await initTeamState('alpha', 'resume test', 'executor', 1, cwd);
+      const [pane, pid] = run(['split-window', '-d', '-P', '-F', '#{pane_id} #{pane_pid}', '-t', leaderPaneId, 'sleep 30']).split(' ');
+      config.tmux_session = windowTarget;
+      config.leader_pane_id = leaderPaneId;
+      config.workers[0].pane_id = pane;
+      config.workers[0].pid = Number(pid);
+      await saveTeamConfig(config, cwd);
+      run(['kill-pane', '-t', leaderPaneId]);
+      run(['set-option', '-p', '-t', pane, '@omx_team_pane_owner_id', 'team:other']);
+      assert.equal(await resumeTeam('alpha', cwd), null);
+      run(['set-option', '-p', '-t', pane, '@omx_team_pane_owner_id', config.tmux_pane_owner_id!]);
+      assert.equal((await resumeTeam('alpha', cwd))?.sessionName, windowTarget);
+      config.workers[0].pid = Number(pid) + 1;
+      await saveTeamConfig(config, cwd);
+      assert.equal(await resumeTeam('alpha', cwd), null);
+    });
   });
 
   it('resumeTeam fails closed when the persisted approved binding is stale', async () => {

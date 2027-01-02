@@ -45,6 +45,7 @@ import { resolveOmxCliEntryPath } from '../utils/paths.js';
 import { isUnsupportedWindowsSync, syncFileDescriptorSync } from '../utils/file-durability.js';
 import { readExactPaneProof, readExactPaneProofsSync, readExactPaneProofSync, type ExactPaneProof } from './exact-pane.js';
 import { resolveCanonicalTeamStateRoot } from './state-root.js';
+import type { TeamConfig } from './state.js';
 
 const execFileAsync = promisify(execFile);
 import { HUD_RESIZE_RECONCILE_DELAY_SECONDS, HUD_TMUX_TEAM_HEIGHT_LINES } from '../hud/constants.js';
@@ -269,8 +270,8 @@ export function parseSplitWindowPaneId(stdout: string, expectedReceipt?: string)
 
 /** Preserve structured tmux fields, including an empty final field. */
 /** Preserve structured tmux fields, including an empty final field. */
-function runTmuxStructured(args: string[]): { ok: true; stdout: string } | { ok: false; stderr: string } {
-  const { result } = spawnPlatformCommandSync('tmux', args, { encoding: 'utf-8' });
+function runTmuxStructured(args: string[], timeout?: number): { ok: true; stdout: string } | { ok: false; stderr: string } {
+  const { result } = spawnPlatformCommandSync('tmux', args, { encoding: 'utf-8', timeout });
   if (result.error) return { ok: false, stderr: result.error.message };
   if (result.status !== 0) {
     return { ok: false, stderr: (result.stderr || '').trim() || `tmux exited ${result.status}` };
@@ -758,6 +759,36 @@ export function translatePathForMsys(
 
 function baseSessionName(target: string): string {
   return target.split(':')[0] || target;
+}
+
+/** A shared session can outlive the team, and a worker can outlive its leader. */
+export function hasLiveTeamPane(config: TeamConfig): boolean {
+  const panes = new Map<string, number | null | undefined>();
+  if (config.leader_pane_id) panes.set(config.leader_pane_id, config.leader_pane_pid);
+  for (const worker of config.workers) {
+    if (worker.pane_id) panes.set(worker.pane_id, worker.pid);
+  }
+  if (!panes.size || !config.tmux_pane_owner_id) return false;
+
+  // tmux -t accepts prefixes and patterns. Compare exact targets in one snapshot,
+  // keeping each session's view of a linked window eligible independently.
+  const result = runTmuxStructured([
+    'list-panes', '-a', '-F',
+    `#{session_name}\t#{window_index}\t#{session_id}\t#{session_created}\t#{pane_id}\t#{pane_pid}\t#{pane_dead}\t#{${OMX_TEAM_PANE_OWNER_OPTION}}`,
+  ], 3000);
+  if (!result.ok) return false;
+
+  return result.stdout.split(/\r?\n/).some((line) => {
+    const fields = line.split('\t');
+    const [session, index, id, created, pane, pid, dead, owner] = fields;
+    if (fields.length !== 8 || dead !== '0' || owner !== config.tmux_pane_owner_id || !panes.has(pane)) return false;
+    if (!session || !/^\d+$/.test(index) || !/^%\d+$/.test(pane) || !/^[1-9]\d*$/.test(pid)) return false;
+    if (config.tmux_session !== session && config.tmux_session !== `${session}:${index}`) return false;
+    if (config.tmux_session_id !== undefined && id !== config.tmux_session_id) return false;
+    if (config.tmux_session_created !== undefined && created !== config.tmux_session_created) return false;
+    const expectedPid = panes.get(pane);
+    return expectedPid == null || Number(pid) === expectedPid;
+  });
 }
 
 interface PaneListResult {

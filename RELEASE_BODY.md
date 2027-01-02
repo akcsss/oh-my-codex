@@ -1,35 +1,31 @@
-# oh-my-codex v0.37.0
+# oh-my-codex v0.37.1
 
 Original target date: 2027-01-02
 
 ## Highlights
 
-- **`omx update --codex` also updates Codex CLI:** stable updates (default, `--stable`, or no channel flag) run `codex update` after the OMX update succeeds, and `omx update --dev --codex` runs `npm install -g @openai/codex@alpha`. Without `--codex`, Codex is not touched (#5144, requested by @iqdoctor for #5143).
-- **Flags work in any order and are validated first:** `--codex` may appear before or after `--stable` or `--dev`. Unknown flags and the mutually exclusive `--dev --stable` combination are rejected before anything is updated (#5144).
-- **The Codex step runs only after a non-failed OMX update:** if the OMX update fails, Codex is not updated. The Codex step runs when OMX is already up to date and when OMX runs from a source checkout, where the OMX self-update itself is skipped (#5144).
-- **Codex output is shown live, and failures keep a completed OMX update:** if the Codex command is missing, exits non-zero, or is terminated by a signal, OMX prints a warning naming the command to run manually and exits with status 1, while keeping a completed OMX update (#5144).
-- **LongMemory MCP setup guide:** `docs/longmemory-integration.md` documents connecting LongMemory's own MCP server to Codex directly, with no OMX adapter or OMX dependency (#5142 by @Nightmaregodss).
+- **`omx team resume` finds a live team in any tmux session:** resume previously checked only tmux sessions named after the team (`omx-team-...`), so a live team started inside a session with the user's own name, such as `workbench`, was reported as not resumable. Resume now matches the saved tmux session and window target exactly, so the session name no longer matters (#5149, fixes #5148).
+- **A surviving worker keeps a team resumable after its leader closes:** one live leader or worker pane that is recorded for the team and carries the team's pane owner tag is enough to resume, so a team can be resumed after its leader pane was closed while a worker is still running (#5149).
+- **Grouped tmux sessions and linked windows keep working:** each session's view of a shared window is eligible independently against the saved session and window target (#5149).
 
 ## Compatibility notes
 
-- `--codex` is opt-in. Without it, `omx update`, `omx update --stable`, and `omx update --dev` leave Codex untouched.
-- Stable updates run `codex update`; dev updates (`--dev --codex`) run `npm install -g @openai/codex@alpha`. Update flags may appear in any order. Unknown flags and `--dev --stable` are rejected before any OMX update or Codex step starts.
-- If the OMX update fails, the Codex step does not run. If OMX is already up to date or runs from a source checkout where its self-update is skipped, the Codex step still runs when `--codex` is given.
-- The Codex command's output is shown live. If the command is missing, exits non-zero, or is terminated by a signal, OMX prints the manual command to run and exits with status 1. A completed OMX update is kept.
-- `docs/longmemory-integration.md` adds no OMX code, dependency, or adapter. It uses LongMemory's own MCP server through Codex's MCP configuration and requires Node.js 20 or newer.
+- An open tmux session alone is no longer enough to resume an interactive team. If no recorded pane of the team is alive, or the saved state has no pane or no pane owner tag, resume finds no team, even when the session name matches.
+- Session and window matching is exact: saved targets that are prefixes or patterns of a live session or window do not match. If the saved state records the tmux session ID or session creation time, it must match too, and a recorded pane's saved PID, when present, must match.
+- Dead panes do not count as live panes, and a recorded live pane must carry the team's pane owner tag.
+- Prompt-mode teams are not affected by this change.
 
 ## Versioning rationale
 
-This is a minor release: #5144 adds a user-facing CLI option (`--codex` on `omx update`) that also updates Codex CLI, which is a new user-facing capability. #5142 adds a documentation page for LongMemory's own MCP server with no OMX code or dependency change, and #5141 brings v0.36.3 back into `dev` and bumps the base version to 0.36.4. Included PRs: #5141, #5142, #5144.
+This is a patch release: #5149 is a behavioral bug fix to `omx team resume` for interactive tmux teams, without adding a command, option, config source, or file section. #5146 brings v0.37.0 back into `dev` and bumps the base version to 0.37.1. Included PRs: #5146, #5149.
 
 ## Merged PR inventory
 
-- [#5141](https://github.com/Yeachan-Heo/oh-my-codex/pull/5141) chore(dev): sync dev with main v0.36.3 and bump base version to 0.36.4
-- [#5142](https://github.com/Yeachan-Heo/oh-my-codex/pull/5142) docs: document LongMemory MCP server setup for Codex (by @Nightmaregodss)
-- [#5144](https://github.com/Yeachan-Heo/oh-my-codex/pull/5144) feat(update): add --codex to omx update to also update Codex CLI (issue #5143, requested by @iqdoctor)
+- [#5146](https://github.com/Yeachan-Heo/oh-my-codex/pull/5146) chore(dev): sync dev with main v0.37.0 and bump base version to 0.37.1
+- [#5149](https://github.com/Yeachan-Heo/oh-my-codex/pull/5149) fix(team): resume from a live team pane in the saved tmux window (fixes #5148, reported by @Check4068, fixed by @Anarki247)
 
 ## Contributors
 
-Thanks to @iqdoctor for requesting issue #5143, and to @Nightmaregodss for #5142.
+Thanks to @Check4068 for reporting #5148, and to @Anarki247 for #5149.
 
-**Full Changelog**: https://github.com/Yeachan-Heo/oh-my-codex/compare/v0.36.3...v0.37.0
+**Full Changelog**: https://github.com/Yeachan-Heo/oh-my-codex/compare/v0.37.0...v0.37.1

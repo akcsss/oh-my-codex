@@ -78,19 +78,24 @@ the existing `.omx/logs/omx-YYYY-MM-DD.jsonl` hook log. Each decision records
 `decision_id`, `timestamp`, `action` (`spawn`/`continue`), `dispatch_path`
 (`native-skill`), `role`, `prior_child_id`, `resulting_child_id`,
 `review_cycle`, `continuation_capability` (`available`/`unavailable`/`unknown`),
-`continuation_attempted`, `reason_code`, and prior/current child completion
-and verdict. Unobservable values are recorded as `unknown`; `resulting_child_id`
-is correlated when `SubagentStart` identifies the child, and completion is
-updated from child lifecycle events only when already observed. These records
-never contain prompts, task text, messages, or transcripts, and are descriptive
-handles rather than proof of assignment identity.
+`continuation_attempted` and `reason_code`. Unobservable values are recorded as
+`unknown`; `resulting_child_id` is correlated when `SubagentStart` identifies
+the child. These records never contain prompts, task text, messages, or
+transcripts, and are descriptive transport/dispatch metadata rather than proof
+of assignment, reviewer response, review completion, or verdict.
 
 V2 `followup_task` and V1 `resume_agent` remain valid review continuation
-evidence. V1 `send_input` counts only for a direct next review or verification
-assignment to the exact tracked Architect/Critic child in the current session,
-with its role derived from tracked metadata; generic, interrupted, ambiguous,
-unrelated, retracted, and cross-session sends are excluded. Delivery alone does
-not prove review completion or verdict. A spawn that fails before child
+evidence. `send_input` payloads are opaque and are never inspected. A standalone
+`PostToolUse` transport record may be appended to the existing log only when the
+outer envelope has the exact canonical `tool_name`
+(`multi_agent_v1.send_input`), a valid canonical `session_id`, and a nonempty
+`tool_use_id`. The record contains those identity fields, the phase, and
+`transport_status`, derived only from boolean `tool_response.success` (`true` =
+accepted, `false` = failed); missing, nonboolean, or unreadable values are
+`unknown`. The raw response and body are not recorded. This observation is not
+correlated with a `PreToolUse` event and does not prove child delivery,
+assignment, reviewer response, review completion, or verdict. The hook only
+appends the event and never scans general JSONL logs. A spawn that fails before child
 correlation removes its pending decision and restores any consumed reason; a
 spawn denied before execution consumes neither. A failed continuation is marked
 `continuation_failed` and does not count as corrective review evidence. When the active run has no
@@ -98,18 +103,13 @@ observable `started_at`, earlier same-role children are not assumed to belong to
 the current run.
 
 A replacement Architect or Critic `spawn_agent` while a prior same-role child
-exists in the same active Ralplan run and no valid replacement reason is
-observable emits a visible, non-blocking `PreToolUse` advisory through the
-existing hook advisory output. The advisory names the prior child id, the
-host-exposed continuation option (for example `followup_task`), and
-`new_lane_reason`, and the spawn remains allowed. At the Ralplan handoff
-boundary (Ralplan terminal completion or the Autopilot `ralplan` -> `ultragoal`
-transition), an unexplained reviewer replacement is rejected with an explicit
-error naming the missing `new_lane_reason`; a continued same-session lane, a
-fresh first review, and a replacement with a recorded structured reason remain
-allowed. Planner spawns are exempt, an opaque or missing role is treated as
-unknown without a false warning, and spawns outside an active Ralplan phase
-produce no additional output.
+is tracked live in the same canonical session and active Ralplan run emits a
+visible, non-blocking `PreToolUse` advisory through the existing hook advisory
+output. Continuation capability and `new_lane_reason` do not suppress it; the
+spawn and handoff remain allowed. Planner spawns are exempt, an opaque or
+missing role is treated as unknown without a false warning, and spawns outside
+an active Ralplan phase produce no additional output. Independent consensus
+and explicit approval checks remain in force.
 
 The Leader supplies a structured reason through the existing Ralplan state write
 surface before spawning:
@@ -119,19 +119,16 @@ omx state write --input '{"mode":"ralplan","new_lane_reason":{"role":"architect"
 ```
 
 `reason_code` is one of `requirements_changed` or
-`continuation_unavailable`. A matching supplied reason is consumed once,
-recorded on the dispatch decision, and suppresses the advisory. A
-`requirements_changed` replacement starts a new review cycle without erasing
-earlier dispatch lineage. A missing, mismatched, or invalid reason still emits
-the PreToolUse advisory and blocks the reviewer handoff until a valid
-continuation or structured reason is recorded. A later successful continuation
-of the prior same-run lane, a later replacement carrying a recorded reason, or a
-recorded structured reason reconciles an earlier unexplained replacement so it
-no longer blocks handoff. Failed continuations are ignored for reconciliation, and
-structured reason corrections are persisted per role on dispatch decisions so
-correcting one reviewer does not undo another role's correction. Advisory
-cancellation and failure closeout are not execution handoffs and remain allowed
-without repairing reviewer lineage. This adds no
+`continuation_unavailable`. A matching supplied reason is consumed once and
+recorded on the dispatch decision. A `requirements_changed` replacement starts
+a new review cycle without erasing earlier dispatch lineage. A missing,
+mismatched, or invalid reason still emits the PreToolUse advisory.
+A later successful continuation of the prior same-run lane, a later replacement
+carrying a recorded reason, or a recorded structured reason reconciles an earlier
+replacement in descriptive telemetry. Failed continuations are ignored for
+reconciliation, and structured reason corrections are persisted per role on
+dispatch decisions. Advisory cancellation and failure closeout remain allowed.
+This adds no
 PreToolUse hard gate, lock, separate ledger, state file, retry mechanism, or
 configuration.
 

@@ -275,7 +275,7 @@ describe('#5001 native Ralplan reviewer replacement handoff enforcement', () => 
     });
   }
 
-  it('rejects a terminal Ralplan handoff after an unexplained reviewer replacement', async () => {
+  it('allows a terminal Ralplan handoff after an unexplained reviewer replacement', async () => {
     await setupRalplanFixture();
     const transcriptA = await writeAgentTranscript(cwd, ARCHITECT_A, 'architect-a.jsonl');
     const transcriptB = await writeAgentTranscript(cwd, ARCHITECT_B, 'architect-b.jsonl');
@@ -294,47 +294,23 @@ describe('#5001 native Ralplan reviewer replacement handoff enforcement', () => 
     assert.equal(decisions[1]?.resulting_child_id, ARCHITECT_B);
     assert.equal(decisions[1]?.reason_code, 'unknown');
 
-    const idlessMarkedRequest = 'OMX-RALPLAN-REVIEW-CONTINUATION\nPlease review the plan.';
-    await sendInputReview(ARCHITECT_A, idlessMarkedRequest);
+    const opaqueSendInputBody = 'ordinary opaque continuation text';
+    await sendInputReview(ARCHITECT_A, opaqueSendInputBody);
     await dispatchCodexNativeHook({
       hook_event_name: 'PostToolUse',
       cwd,
       session_id: NATIVE_ROOT,
       thread_id: NATIVE_ROOT,
       tool_name: 'multi_agent_v1.send_input',
-      tool_input: { target: ARCHITECT_A, message: idlessMarkedRequest },
+      tool_input: { target: ARCHITECT_A, message: opaqueSendInputBody },
       tool_response: { success: false, error: 'delivery failed' },
     }, { cwd });
-    assert.equal(dispatchDecisions(await readSubagentTrackingState(cwd)).length, 2);
+    assert.equal(dispatchDecisions(await readSubagentTrackingState(cwd)).length, 2, 'send_input creates no review or transport telemetry');
 
     const response = await writeTerminalHandoff(ARCHITECT_B);
-    assert.equal(response.isError, true, 'unexplained reviewer replacement must not produce a compliant handoff');
-    assert.match(JSON.stringify(response.payload), /architect/i);
-    assert.match(JSON.stringify(response.payload), /new_lane_reason/);
-    assert.match(JSON.stringify(response.payload), /requirements_changed|continuation_unavailable/);
-    const state = await readRalplanState(cwd);
-    assert.equal(state.active, true);
-    assert.notEqual(state.current_phase, 'complete');
-
-    await assert.rejects(
-      () => updateModeState('ralplan', { active: false, current_phase: 'complete' }, cwd, CANONICAL_SESSION),
-      /new_lane_reason/,
-    );
-    const afterUpdate = await readRalplanState(cwd);
-    assert.equal(afterUpdate.active, true);
-
-    await sendInputReview(
-      ARCHITECT_A,
-      'OMX-RALPLAN-REVIEW-CONTINUATION\nCould you please review the updated plan? Return APPROVE or ITERATE.',
-      'marked-current-run-review',
-    );
-    const continued = dispatchDecisions(await readSubagentTrackingState(cwd));
-    assert.equal(continued.length, 3);
-    assert.equal(continued[2]?.action, 'continue');
-    assert.equal(continued[2]?.prior_child_id, ARCHITECT_A);
-    const continuedHandoff = await writeTerminalHandoff(ARCHITECT_B);
-    assert.notEqual(continuedHandoff.isError, true, JSON.stringify(continuedHandoff.payload));
+    assert.notEqual(response.isError, true, JSON.stringify(response.payload));
     assert.equal((await readRalplanState(cwd)).active, false);
+
   });
 
   it('allows a justified reviewer replacement to hand off', async () => {
@@ -369,7 +345,7 @@ describe('#5001 native Ralplan reviewer replacement handoff enforcement', () => 
     assert.equal((await readRalplanState(cwd)).active, false);
   });
 
-  it('rejects an Autopilot ralplan-to-ultragoal handoff after an unexplained reviewer replacement', async () => {
+  it('allows an Autopilot ralplan-to-ultragoal handoff after an unexplained reviewer replacement', async () => {
     await setupRalplanFixture();
     await mkdir(join(cwd, '.omx', 'plans'), { recursive: true });
     await writeFile(join(cwd, '.omx', 'plans', 'handoff-plan.md'), '# Plan\n');
@@ -432,16 +408,14 @@ describe('#5001 native Ralplan reviewer replacement handoff enforcement', () => 
         },
       },
     });
-    assert.equal(response.isError, true);
-    assert.match(JSON.stringify(response.payload), /architect/i);
-    assert.match(JSON.stringify(response.payload), /new_lane_reason/);
+    assert.notEqual(response.isError, true, JSON.stringify(response.payload));
     const autopilotState = JSON.parse(
       await readFile(join(cwd, '.omx', 'state', 'sessions', CANONICAL_SESSION, 'autopilot-state.json'), 'utf8'),
     ) as Record<string, unknown>;
-    assert.equal(autopilotState.current_phase, 'ralplan');
+    assert.equal(autopilotState.current_phase, 'ultragoal');
   });
 
-  it('clears the handoff rejection after continuing the original reviewer lane', async () => {
+  it('allows handoff after continuing the original reviewer lane', async () => {
     await setupRalplanFixture();
     const transcriptA = await writeAgentTranscript(cwd, ARCHITECT_A, 'continue-a.jsonl');
     const transcriptB = await writeAgentTranscript(cwd, ARCHITECT_B, 'continue-b.jsonl');
@@ -464,7 +438,7 @@ describe('#5001 native Ralplan reviewer replacement handoff enforcement', () => 
     assert.equal((await readRalplanState(cwd)).active, false);
   });
 
-  it('clears the handoff rejection after a later justified reviewer replacement', async () => {
+  it('allows handoff after a later justified reviewer replacement', async () => {
     await setupRalplanFixture();
     const transcriptA = await writeAgentTranscript(cwd, ARCHITECT_A, 'later-justified-a.jsonl');
     const transcriptB = await writeAgentTranscript(cwd, ARCHITECT_B, 'later-justified-b.jsonl');
@@ -492,7 +466,7 @@ describe('#5001 native Ralplan reviewer replacement handoff enforcement', () => 
     assert.equal((await readRalplanState(cwd)).active, false);
   });
 
-  it('clears the handoff rejection when the structured reason is recorded', async () => {
+  it('allows handoff when the structured reason is recorded', async () => {
     await setupRalplanFixture();
     const transcriptA = await writeAgentTranscript(cwd, ARCHITECT_A, 'recorded-reason-a.jsonl');
     const transcriptB = await writeAgentTranscript(cwd, ARCHITECT_B, 'recorded-reason-b.jsonl');
@@ -553,10 +527,6 @@ describe('#5001 native Ralplan reviewer replacement handoff enforcement', () => 
       continuation_capability: 'unknown' as const,
       continuation_attempted: false,
       reason_code: 'unknown' as const,
-      prior_child_completion: 'completed' as const,
-      prior_child_verdict: 'unknown' as const,
-      child_completion: 'unknown' as const,
-      child_verdict: 'unknown' as const,
     };
     await recordRalplanDispatchDecision(cwd, {
       sessionId: CANONICAL_SESSION,
@@ -696,7 +666,7 @@ describe('#5001 native Ralplan reviewer replacement handoff enforcement', () => 
     assert.equal(autopilotState.current_phase, 'cancelled');
   });
 
-  it('does not clear the rejection when continuing an unrelated reviewer lane', async () => {
+  it('allows handoff after an unrelated continuation despite replacement telemetry', async () => {
     await setupRalplanFixture();
     await recordSubagentTurnForSession(cwd, {
       sessionId: 'other-ralplan-session',
@@ -721,17 +691,12 @@ describe('#5001 native Ralplan reviewer replacement handoff enforcement', () => 
     assert.equal(decisions[2]?.action, 'continue');
     assert.equal(decisions[2]?.resulting_child_id, UNRELATED_ARCHITECT);
 
-    const rejected = await writeTerminalHandoff(ARCHITECT_A);
-    assert.equal(rejected.isError, true, 'continuing an unrelated lane must not reconcile the replacement');
-    assert.match(JSON.stringify(rejected.payload), /new_lane_reason/);
-
-    await continueArchitect(ARCHITECT_A, 'continue-original-tool');
     const response = await writeTerminalHandoff(ARCHITECT_A);
     assert.notEqual(response.isError, true, JSON.stringify(response.payload));
     assert.equal((await readRalplanState(cwd)).active, false);
   });
 
-  it('does not clear the rejection when continuing the original lane fails', async () => {
+  it('allows handoff after a failed continuation despite replacement telemetry', async () => {
     await setupRalplanFixture();
     const transcriptA = await writeAgentTranscript(cwd, ARCHITECT_A, 'failed-continue-a.jsonl');
     const transcriptB = await writeAgentTranscript(cwd, ARCHITECT_B, 'failed-continue-b.jsonl');
@@ -748,11 +713,6 @@ describe('#5001 native Ralplan reviewer replacement handoff enforcement', () => 
     assert.equal(decisions[2]?.action, 'continue');
     assert.equal(decisions[2]?.continuation_failed, true);
 
-    const rejected = await writeTerminalHandoff(ARCHITECT_A);
-    assert.equal(rejected.isError, true, 'a failed continuation must not reconcile the replacement');
-    assert.match(JSON.stringify(rejected.payload), /new_lane_reason/);
-
-    await continueArchitect(ARCHITECT_A, 'successful-continue-tool');
     const response = await writeTerminalHandoff(ARCHITECT_A);
     assert.notEqual(response.isError, true, JSON.stringify(response.payload));
     assert.equal((await readRalplanState(cwd)).active, false);

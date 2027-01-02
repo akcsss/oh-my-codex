@@ -368,11 +368,7 @@ describe('#4809 wave 3 Autopilot-to-Ralplan native e2e', () => {
     let decisions = dispatchDecisions(tracker);
     assert.equal(decisions.length, 2);
     assert.equal(decisions[0]?.resulting_child_id, ARCHITECT_A);
-    assert.equal(decisions[0]?.child_completion, 'completed');
-    assert.equal(decisions[0]?.child_verdict, 'iterate');
     assert.equal(decisions[1]?.resulting_child_id, CRITIC_A);
-    assert.equal(decisions[1]?.child_completion, 'completed');
-    assert.equal(decisions[1]?.child_verdict, 'iterate');
 
     // Planner, quality-gate, and unrelated tool spawns/tools add no dispatch
     // output, decision, or log noise while Ralplan is active.
@@ -461,10 +457,7 @@ describe('#4809 wave 3 Autopilot-to-Ralplan native e2e', () => {
     assert.equal(decisions[2]?.continuation_capability, 'available');
     assert.equal(decisions[2]?.continuation_attempted, true);
     assert.equal(decisions[2]?.review_cycle, 2);
-    assert.equal(decisions[2]?.child_completion, 'completed');
-    assert.equal(decisions[2]?.child_verdict, 'reject');
     // Earlier verdict lineage for the same child is preserved.
-    assert.equal(decisions[0]?.child_verdict, 'iterate');
     assert.equal(decisions[3]?.action, 'continue');
     assert.equal(decisions[3]?.role, 'critic');
     assert.equal(decisions[3]?.resulting_child_id, CRITIC_A);
@@ -506,8 +499,8 @@ describe('#4809 wave 3 Autopilot-to-Ralplan native e2e', () => {
       critic_review: null,
     };
     writeReviewHistory(reviewHistory);
-    // Modern stop payload may omit agent_type; role is derived from the correlated decision.
-    stopAgent({ childId: ARCHITECT_B, turnId: 'arch-b-stop' });
+    // Modern stop payload may omit agent_type; native lifecycle tracking retains the prior role.
+
 
     tracker = await readSubagentTrackingState(cwd);
     decisions = dispatchDecisions(tracker);
@@ -522,8 +515,6 @@ describe('#4809 wave 3 Autopilot-to-Ralplan native e2e', () => {
     assert.equal(decisions[5]?.continuation_attempted, true);
     assert.equal(decisions[5]?.continuation_capability, 'unavailable');
     assert.equal(decisions[5]?.review_cycle, 3);
-    assert.equal(decisions[5]?.child_completion, 'completed');
-    assert.equal(decisions[5]?.child_verdict, 'reject');
 
     // Requirements change starts a new review cycle without erasing earlier lineage.
     const requirementReasonWrite = omxStateWrite({
@@ -546,7 +537,7 @@ describe('#4809 wave 3 Autopilot-to-Ralplan native e2e', () => {
       review_iteration: 3,
     };
     writeReviewHistory(reviewHistory);
-    stopAgent({ childId: CRITIC_B, role: 'critic', turnId: 'critic-b-stop' });
+
 
     tracker = await readSubagentTrackingState(cwd);
     decisions = dispatchDecisions(tracker);
@@ -572,12 +563,13 @@ describe('#4809 wave 3 Autopilot-to-Ralplan native e2e', () => {
     }));
     const archAdvisoryMessage = String(archAdvisory.systemMessage ?? '');
     assert.match(archAdvisoryMessage, new RegExp(ARCHITECT_B));
-    assert.match(archAdvisoryMessage, /followup_task/);
-    assert.match(archAdvisoryMessage, /new_lane_reason/);
+    assert.match(archAdvisoryMessage, /host-exposed continuation tool/);
+    assert.match(archAdvisoryMessage, /does not require or depend on a new_lane_reason/);
     assert.match(archAdvisoryMessage, /non-blocking/i);
     assert.equal((archAdvisory.hookSpecificOutput as Record<string, unknown>).additionalContext, archAdvisoryMessage);
     assert.equal((archAdvisory.hookSpecificOutput as Record<string, unknown>).permissionDecision, undefined);
     assert.equal(archAdvisory.decision, undefined);
+    stopAgent({ childId: ARCHITECT_B, turnId: 'arch-b-stop' });
 
     startAgent({ childId: ARCHITECT_C, role: 'architect', transcriptPath: transcriptC, turnId: 'arch-c-start' });
     reviewHistory[3] = {
@@ -597,6 +589,7 @@ describe('#4809 wave 3 Autopilot-to-Ralplan native e2e', () => {
     const criticAdvisoryMessage = String(criticAdvisory.systemMessage ?? '');
     assert.match(criticAdvisoryMessage, new RegExp(CRITIC_B));
     assert.equal((criticAdvisory.hookSpecificOutput as Record<string, unknown>).permissionDecision, undefined);
+    stopAgent({ childId: CRITIC_B, role: 'critic', turnId: 'critic-b-stop' });
     startAgent({ childId: CRITIC_C, role: 'critic', transcriptPath: transcriptCriticC, turnId: 'critic-c-start' });
     reviewHistory[3]!.critic_review = {
       agent_role: 'critic',
@@ -614,19 +607,15 @@ describe('#4809 wave 3 Autopilot-to-Ralplan native e2e', () => {
     assert.equal(decisions[7]?.prior_child_id, ARCHITECT_B);
     assert.equal(decisions[7]?.resulting_child_id, ARCHITECT_C);
     assert.equal(decisions[7]?.reason_code, 'unknown');
-    assert.equal(decisions[7]?.child_completion, 'completed');
-    assert.equal(decisions[7]?.child_verdict, 'iterate');
     assert.equal(decisions[8]?.role, 'critic');
     assert.equal(decisions[8]?.prior_child_id, CRITIC_B);
     assert.equal(decisions[8]?.resulting_child_id, CRITIC_C);
     assert.equal(decisions[8]?.reason_code, 'unknown');
-    assert.equal(decisions[8]?.child_completion, 'completed');
-    assert.equal(decisions[8]?.child_verdict, 'iterate');
 
     const logs = await readHookLogs(cwd);
     assert.equal(logs.filter((entry) => entry.event === 'ralplan_dispatch_decision').length, 9);
     assert.ok(logs.filter((entry) => entry.event === 'ralplan_dispatch_child_correlated').length >= 6);
-    assert.ok(logs.filter((entry) => entry.event === 'ralplan_dispatch_child_completed').length >= 8);
+    assert.equal(logs.some((entry) => entry.event === 'ralplan_dispatch_child_completed'), false);
     assert.ok(logs.some((entry) => entry.event === 'ralplan_dispatch_decision' && entry.reason_code === 'continuation_unavailable'));
     assert.ok(logs.some((entry) => entry.event === 'ralplan_dispatch_decision' && entry.reason_code === 'requirements_changed'));
 
@@ -676,10 +665,6 @@ describe('#4809 wave 3 Autopilot-to-Ralplan native e2e', () => {
           continuation_capability: 'unknown',
           continuation_attempted: false,
           reason_code: 'unknown',
-          prior_child_completion: 'unknown',
-          prior_child_verdict: 'unknown',
-          child_completion: 'unknown',
-          child_verdict: 'unknown',
         },
       });
     }
@@ -847,7 +832,7 @@ describe('#4809 wave 3 Autopilot-to-Ralplan native e2e', () => {
     }
   });
 
-  it('does not count send_input non-review messages as review continuations', async () => {
+  it('does not use send_input text or target as review telemetry', async () => {
     await setupAutopilotRalplan();
     const transcriptA = await writeAgentTranscript(ARCHITECT_A, 'send-input-architect.jsonl', 'architect');
     assert.deepEqual(hook(spawnPayload({
@@ -868,7 +853,7 @@ describe('#4809 wave 3 Autopilot-to-Ralplan native e2e', () => {
       turn_id: 'send-input-message',
       tool_name: 'collaboration.send_input',
       tool_use_id: 'send-input-message-tool',
-      tool_input: { target: ARCHITECT_A, message: 'PRIVATE_SEND_INPUT_NON_REVIEW_MESSAGE' },
+      tool_input: { target: ARCHITECT_A, message: 'opaque send_input body' },
     }), {});
     assert.equal(
       (await readHookLogs(cwd)).filter((entry) => String(entry.event ?? '').startsWith('ralplan_dispatch')).length,
@@ -876,15 +861,14 @@ describe('#4809 wave 3 Autopilot-to-Ralplan native e2e', () => {
     );
     assert.equal(dispatchDecisions(await readSubagentTrackingState(cwd)).some((entry) => entry.action === 'continue'), false);
 
-    // A later spawn still reports continuation_attempted=false because the
-    // generic send_input was not review continuation evidence.
+    // Without exact canonical tool-name correlation in the existing tracker, status remains unknown.
     const replacement = hook(spawnPayload({
       role: 'architect',
       prompt: 'PRIVATE_SEND_INPUT_REPLACEMENT',
       toolUseId: 'send-input-replacement',
       turnId: 'send-input-turn-2',
     }));
-    assert.match(String(replacement.systemMessage ?? ''), new RegExp(ARCHITECT_A));
+    assert.equal(replacement.systemMessage, undefined, 'completed children do not trigger the live-lane advisory');
     const decisions = dispatchDecisions(await readSubagentTrackingState(cwd));
     assert.equal(decisions.length, 2);
     assert.equal(decisions[1]?.action, 'spawn');
@@ -901,7 +885,7 @@ describe('#4809 wave 3 Autopilot-to-Ralplan native e2e', () => {
       turnId: 'rollback-turn-1',
     })), {});
     startAgent({ childId: ARCHITECT_A, role: 'architect', transcriptPath: transcriptA, turnId: 'rollback-start-1' });
-    stopAgent({ childId: ARCHITECT_A, role: 'architect', turnId: 'rollback-stop-1' });
+
 
     omxStateWrite({
       mode: 'ralplan',
@@ -913,7 +897,8 @@ describe('#4809 wave 3 Autopilot-to-Ralplan native e2e', () => {
       toolUseId: 'rollback-spawn-failed',
       turnId: 'rollback-turn-2',
     });
-    assert.deepEqual(hook(failedSpawn), {});
+    const failedSpawnAdvisory = hook(failedSpawn);
+    assert.match(String(failedSpawnAdvisory.systemMessage ?? ''), new RegExp(ARCHITECT_A));
     assert.equal((await readRalplanState(cwd)).new_lane_reason ?? null, null);
     assert.deepEqual(hook({
       ...failedSpawn,
@@ -928,13 +913,14 @@ describe('#4809 wave 3 Autopilot-to-Ralplan native e2e', () => {
     assert.equal((await readRalplanState(cwd)).new_lane_reason?.reason_code, 'continuation_unavailable');
     assert.ok((await readHookLogs(cwd)).some((entry) => entry.event === 'ralplan_dispatch_spawn_failed' && entry.restored_reason === true));
 
-    // The restored reason suppresses the advisory on retry and is consumed once.
-    assert.deepEqual(hook(spawnPayload({
+    // The restored reason is consumed once but does not suppress the advisory.
+    const reasonedRetryAdvisory = hook(spawnPayload({
       role: 'architect',
       prompt: 'PRIVATE_ROLLBACK_3',
       toolUseId: 'rollback-spawn-retry',
       turnId: 'rollback-turn-3',
-    })), {});
+    }));
+    assert.match(String(reasonedRetryAdvisory.systemMessage ?? ''), new RegExp(ARCHITECT_A));
     assert.equal((await readRalplanState(cwd)).new_lane_reason ?? null, null);
     tracker = await readSubagentTrackingState(cwd);
     decisions = dispatchDecisions(tracker);
@@ -949,7 +935,7 @@ describe('#4809 wave 3 Autopilot-to-Ralplan native e2e', () => {
       turnId: 'rollback-turn-4',
     }));
     assert.match(String(advisory.systemMessage ?? ''), new RegExp(ARCHITECT_A));
-    assert.match(String(advisory.systemMessage ?? ''), /followup_task/);
+    assert.match(String(advisory.systemMessage ?? ''), /host-exposed continuation tool/);
     assert.equal((advisory.hookSpecificOutput as Record<string, unknown>).permissionDecision, undefined);
     tracker = await readSubagentTrackingState(cwd);
     decisions = dispatchDecisions(tracker);

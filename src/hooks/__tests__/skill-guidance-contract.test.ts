@@ -56,6 +56,9 @@ describe('execution-heavy skill guidance contract', () => {
       assert.match(loop, /never require `resume_agent` \(or any specific one\) where the host does not expose it/);
       assert.match(loop, /spawn a replacement Architect and record `new_lane_reason` in the planning receipt/);
       assert.match(loop, /spawn a replacement Critic and record `new_lane_reason` in the planning receipt/);
+      assert.doesNotMatch(loop, /OMX-RALPLAN-REVIEW-CONTINUATION/);
+      assert.match(loop, /regardless of continuation capability or whether `new_lane_reason` is present/);
+      assert.match(loop, /Spawn and handoff remain allowed/);
       assert.match(loop, /`assertRoleLaneReuse` in `src\/ralplan\/runtime\.ts`/);
       assert.doesNotMatch(loop, /continue the prior same-session lane for the same gate skill/);
       const gates = content.slice(content.indexOf('**Plan quality gates (after step 4):**'));
